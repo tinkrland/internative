@@ -13,6 +13,7 @@ const profile = (over: Partial<YaptelProfile> = {}): YaptelProfile => ({
   id: "vp-ana-01",
   version: "1.0.0",
   subject: "ana",
+  basis: "measured",
   measured_from: { minutes: 180, sources: ["podcast", "calls"], method: "real_sample_comparison" },
   lingvist: {
     code_switch_triggers: ["emphasis", "quoting"],
