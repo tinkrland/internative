@@ -80,21 +80,9 @@ export function importProblems(photo: ImportPhoto): string[] {
 const REMOVED_WITH_PERSON = ["background", "person", "face", "hands"];
 const REMOVED_NO_PERSON = ["background"];
 
-// a canonical digest, local to this file so the head needs no lock module to describe a plate
-export async function digestOf(value: unknown): Promise<string> {
-  const canonical = (v: unknown): string => {
-    if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
-    if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
-    const entries = Object.entries(v as Record<string, unknown>)
-      .filter(([, x]) => x !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`);
-    return `{${entries.join(",")}}`;
-  };
-  const bytes = new TextEncoder().encode(canonical(value));
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+// the digest lives on the head, so a plate and a voice profile agree about what the same means
+import { digestOf } from "../core/digest.ts";
+export { digestOf };
 
 export async function planFlatten(photo: ImportPhoto, cutout: Cutout): Promise<FlatPlate> {
   const problems = importProblems(photo);
