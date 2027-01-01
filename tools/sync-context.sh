@@ -25,6 +25,9 @@ git fetch origin main
 # not live forever on a mouth
 git rm -rq --ignore-unmatch persona core memory knowledge interests access media generation publishing personas >/dev/null 2>&1 || true
 git checkout FETCH_HEAD -- persona core memory knowledge interests access media generation publishing personas requirements.txt tools/sync-context.sh
+# the voice compiler is shared but voice/ is not: the likeness branch keeps its corpus, its
+# prosody measurement and its trainer beside these three files, so only the compiler travels.
+git checkout FETCH_HEAD -- voice/yaptel.ts voice/tuning.ts voice/tuning_medium.ts
 python3 -m pip install -q -r requirements.txt 2>/dev/null || \
   echo "clawbuzz: retelldb not installed here (no python); the pin in requirements.txt still records the version."
-echo "head synced: persona/, core/, memory/, knowledge/ and access/ are byte-identical to main, retelldb pinned per requirements.txt."
+echo "head synced: persona/, core/, memory/, knowledge/ and access/ are byte-identical to main, plus the voice compiler, retelldb pinned per requirements.txt."
