@@ -33,9 +33,10 @@ export function mediumFor(context: TuningContext, channel: Channel): string {
 
 export interface MediumCoverage {
   medium: string;
-  state: "real" | "sandbox" | "absent";
-  // what the compiler is allowed to do about it
-  verdict: "compile" | "compile_as_preview" | "refuse";
+  state: "real" | "sandbox" | "authored" | "absent";
+  // what the compiler is allowed to do about it. "compile_as_target" is the authored case: the
+  // register is usable, and every artefact built from it says it is a design being followed.
+  verdict: "compile" | "compile_as_preview" | "compile_as_target" | "refuse";
   why: string;
 }
 
@@ -51,6 +52,14 @@ export function mediumCoverage(profile: YaptelProfile, context: TuningContext, c
       state,
       verdict: "compile_as_preview",
       why: `only sandbox data for ${medium}, so anything delivered says it is a preview`,
+    };
+  }
+  if (state === "authored") {
+    return {
+      medium,
+      state,
+      verdict: "compile_as_target",
+      why: `nothing recorded on ${medium}; this register is a written target, so every artefact says so`,
     };
   }
   return {

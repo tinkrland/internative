@@ -15,7 +15,7 @@
 // she knows, and a voice profile that starts filling in biography has stopped reconstructing
 // and started impersonating.
 
-import { digestOf } from "../lock.ts";
+import { digestOf } from "../core/digest.ts";
 import { isSpoken } from "../persona/registers.ts";
 import type { SurfaceName } from "../persona/schema.ts";
 import { profileProblems, type YaptelProfile } from "./yaptel.ts";
@@ -64,6 +64,10 @@ export interface InternativeRef {
 export interface InstructionSet {
   internative_id: string;
   aipn: string;
+  // whether the profile behind this set was measured or written. a spoken surface that cannot
+  // see this is a surface that will call a target a reconstruction.
+  measured: boolean;
+  basis: "measured" | "authored";
   channel: Channel;
   surface: SurfaceName;
   register: string;
@@ -218,7 +222,9 @@ export async function compileInstructions(input: {
     : "contact unresolved, so speak in the neutral register and do not guess who this is";
 
   const prompt = [
-    `you are reconstructing the speaking or writing voice of ${internative.id} on ${channel}.`,
+    profile.basis === "measured"
+      ? `you are reconstructing the speaking or writing voice of ${internative.id} on ${channel}.`
+      : `you are writing the speaking or writing voice of ${internative.id} on ${channel} from a written target. nothing has been recorded, so this is a design being followed, not a reconstruction of a heard voice.`,
     DISCLOSURE,
     "",
     `LINGVIST: ${lingvist.join("; ") || "nothing measured"}.`,
@@ -235,6 +241,8 @@ export async function compileInstructions(input: {
   const body = {
     internative_id: internative.id,
     aipn: internative.aipn,
+    measured: profile.basis === "measured",
+    basis: profile.basis,
     channel,
     surface: context.surface,
     register: requested,
@@ -247,6 +255,9 @@ export async function compileInstructions(input: {
       corrections,
       ...(coverage.verdict === "compile_as_preview"
         ? { neutral_because: `only sandbox data for ${coverage.medium}, so this is a preview and says so` }
+        : {}),
+      ...(coverage.verdict === "compile_as_target"
+        ? { neutral_because: `nothing recorded on ${coverage.medium}, so this follows a written target rather than a heard voice` }
         : {}),
       ...(lookup.source === "neutral_fallback"
         ? { neutral_because: "the profile measures no fillers or hedges for this register" }

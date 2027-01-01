@@ -14,11 +14,19 @@
 // profile at all (it is in the trained voice and its digest), and a field nobody can point
 // at a real linguistic term for does not get to drive a surface.
 
-import { digestOf } from "../lock.ts";
+import { digestOf } from "../core/digest.ts";
 import { SURFACE_MEDIUM } from "../persona/registers.ts";
 import type { SurfaceName } from "../persona/schema.ts";
 
-export type Coverage = "real" | "sandbox" | "absent";
+// four kinds of evidence, and the difference between them is the point:
+//   real      measured from recordings
+//   sandbox   measured from generated material, good for a preview and never for a live surface
+//   authored  a written target, usable, and never described as heard
+//   absent    nothing at all
+export type Coverage = "real" | "sandbox" | "authored" | "absent";
+// measured or written. claire has no recordings, so a profile for her cannot claim minutes, and
+// refusing her outright was right about the claim and wrong about the work.
+export type Basis = "measured" | "authored";
 
 export interface YaptelProfile {
   id: string;
@@ -26,8 +34,19 @@ export interface YaptelProfile {
   // whose voice this measures. one profile describes one person, and a compiler that ignores
   // this can rent a voice out to anybody, which is an impression rather than a reconstruction.
   subject?: string;
+  // measured or written, and nothing downstream is allowed to be vague about which
+  basis: Basis;
   // measured at, by what, and against how much material
-  measured_from: { minutes: number; sources: string[]; method: "real_sample_comparison" | "llm_judge" };
+  measured_from: { minutes: number; sources: string[]; method: "real_sample_comparison" | "llm_judge" | "none" };
+  // for an authored profile: the path to becoming a measured one, or it is a mood with a version
+  measurement_plan?: {
+    takes_needed: number;
+    seconds_per_take: [number, number];
+    what_it_would_prove: string;
+    blocker?: string;
+  };
+  // what she will not do out loud, carried from the persona rather than restated
+  refusals?: string[];
   lingvist?: {
     code_switch_triggers?: string[];
     transliteration_habits?: string;
@@ -54,6 +73,8 @@ export interface YaptelProfile {
   coverage: {
     mediums_with_real_data: string[];
     mediums_sandbox_only: string[];
+    // written targets: how she should sound, with nothing heard yet
+    mediums_authored?: string[];
     mediums_absent: string[];
   };
   scoring: { method: string; confidence_by_medium: Record<string, number> };
@@ -103,11 +124,41 @@ export function profileProblems(profile: YaptelProfile): string[] {
   if (!profile.lingvist && !profile.lexica) {
     problems.push("profile: neither lingvist nor lexica, so delivery is all it has");
   }
-  if (!(profile.measured_from?.minutes > 0)) {
-    problems.push("measured_from: no minutes of material, so this profile was written rather than measured");
+  if (profile.basis !== "measured" && profile.basis !== "authored") {
+    problems.push('basis: must be "measured" or "authored", because a profile that will not say cannot be trusted either way');
   }
-  if (!profile.measured_from?.sources?.length) {
-    problems.push("measured_from: name the sources, because a profile nobody can audit is an opinion");
+
+  if (profile.basis === "measured") {
+    if (!(profile.measured_from?.minutes > 0)) {
+      problems.push("measured_from: a measured profile with no minutes was written, whatever it calls itself");
+    }
+    if (!profile.measured_from?.sources?.length) {
+      problems.push("measured_from: name the sources, because a profile nobody can audit is an opinion");
+    }
+  } else if (profile.basis === "authored") {
+    // authored: no minutes is the honest answer, and a plan is what keeps it from being a shrug
+    if ((profile.measured_from?.minutes ?? 0) > 0) {
+      problems.push("measured_from: an authored profile cannot claim minutes. set basis to measured, or set minutes to 0");
+    }
+    if (profile.measured_from?.method !== "none") {
+      problems.push('measured_from: an authored profile was compared against nothing, so its method is "none"');
+    }
+    const plan = profile.measurement_plan;
+    if (!plan) problems.push("measurement_plan: an authored profile needs the path to becoming a measured one");
+    else {
+      if (!(plan.takes_needed > 0)) problems.push("measurement_plan: how many takes, or it is not a plan");
+      const [min, max] = plan.seconds_per_take ?? [0, 0];
+      if (!(min >= 3) || !(max <= 30) || min > max) {
+        problems.push("measurement_plan: takes run between 3 and 30 seconds, because a shorter clip trains nothing and a longer one drags the aligner off the beat");
+      }
+      if (!plan.what_it_would_prove?.trim()) problems.push("measurement_plan: say what the measurement would prove");
+    }
+    if ((profile.coverage?.mediums_with_real_data ?? []).length) {
+      problems.push("coverage: an authored profile has no mediums with real data, and claiming one is the lie this field exists to stop");
+    }
+    if (!(profile.coverage?.mediums_authored ?? []).length) {
+      problems.push("coverage: an authored profile has to say which mediums it is a written target for, or nothing can use it");
+    }
   }
   const tone = profile.lingvica?.tone_defaults ?? ({} as YaptelProfile["lingvica"]["tone_defaults"]);
   for (const key of ["warmth", "sarcasm_level", "playfulness", "confidence"]) {
@@ -127,6 +178,7 @@ export function profileProblems(profile: YaptelProfile): string[] {
   const allMediums = new Set([
     ...(profile.coverage?.mediums_with_real_data ?? []),
     ...(profile.coverage?.mediums_sandbox_only ?? []),
+    ...(profile.coverage?.mediums_authored ?? []),
     ...(profile.coverage?.mediums_absent ?? []),
   ]);
   for (const medium of Object.keys(profile.lingvica?.register_by_medium ?? {})) {
@@ -137,15 +189,32 @@ export function profileProblems(profile: YaptelProfile): string[] {
   return problems;
 }
 
+// the gate every training or cloning step has to pass. an authored profile describes; it cannot
+// become a voice, because a voice needs material.
+export function trainable(profile: YaptelProfile): { ok: boolean; why: string } {
+  if (profile.basis !== "measured") {
+    return {
+      ok: false,
+      why: `${profile.id} is authored: it says how she should sound, nothing has been recorded, so there is nothing to train on and nothing to clone`,
+    };
+  }
+  if (!(profile.measured_from?.minutes > 0) || !profile.measured_from?.sources?.length) {
+    return { ok: false, why: `${profile.id} claims to be measured without minutes or sources` };
+  }
+  return { ok: true, why: `${profile.measured_from.minutes} minutes across ${profile.measured_from.sources.length} sources` };
+}
+
 export function coverageFor(profile: YaptelProfile, yaptelMedium: string): Coverage {
   if (profile.coverage?.mediums_with_real_data?.includes(yaptelMedium)) return "real";
   if (profile.coverage?.mediums_sandbox_only?.includes(yaptelMedium)) return "sandbox";
+  if (profile.coverage?.mediums_authored?.includes(yaptelMedium)) return "authored";
   return "absent";
 }
 
 export interface DeliveryCues {
   profile: string;
   version: string;
+  basis: Basis;
   surface: SurfaceName;
   medium: string;
   coverage: Coverage;
@@ -175,6 +244,9 @@ export function cuesFor(profile: YaptelProfile, surface: SurfaceName): DeliveryC
   if (coverage === "sandbox") {
     warnings.push("sandbox only: preview, never a live surface");
   }
+  if (coverage === "authored") {
+    warnings.push("authored target: this is how she should sound, not how she has been heard");
+  }
   // timbre is the trained voice's, and a profile that tries to set it is trying to be a model
   const timbreish = Object.keys(profile.lingvica.channel_shift_corrections ?? {}).length
     ? []
@@ -186,6 +258,7 @@ export function cuesFor(profile: YaptelProfile, surface: SurfaceName): DeliveryC
   return {
     profile: profile.id,
     version: profile.version,
+    basis: profile.basis,
     surface,
     medium: usable,
     coverage,
